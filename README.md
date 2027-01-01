@@ -1,0 +1,113 @@
+# Mafia Night
+
+A cartoon Mafia party game for the team. The fun happens **in person** (shouting, arguing, convincing). The app only does three jobs:
+
+1. Deals a **secret role** to each phone.
+2. Lets the **host** switch between Night and Day.
+3. Shows **who is still alive and who is out**. The team decides out loud, and the host taps who is out.
+
+Built with **Expo (React Native + TypeScript)**, so the same code runs on Android, iPhone and the web. **Supabase** is the online backend, and there is a **local demo mode** that needs no backend at all.
+
+## Run it
+
+You need Node.js 20 or newer.
+
+```bash
+npm install
+npx expo start
+```
+
+Then:
+
+- Press **w** to open it in your browser.
+- Or scan the QR code with the **Expo Go** app on your phone (same Wi-Fi).
+
+Other useful commands:
+
+```bash
+npm run typecheck     # TypeScript check
+npm run test:rules    # checks the game rules (role dealing, win check, setup checks)
+npm run export:web    # builds a static website into dist/
+```
+
+## Local demo mode (no backend)
+
+With no Supabase keys, the app runs in **local demo mode** and shows a yellow "Local demo mode" badge on the home screen.
+
+- Everything is saved in this browser only.
+- Open the app in **two or more browser tabs**: tab 1 taps **Create room** (host), the other tabs tap **Join room** (players). Tabs stay in sync.
+- On the host's Setup tab, **+ Add demo players** fills the lobby with pretend players.
+- On the Live tab, **Demo: peek at a phone** shows what any player's phone shows.
+
+On a real phone, demo mode only works on that one phone. For real games across phones, connect Supabase.
+
+## How a game goes
+
+1. Host: **Create room**. A 4-letter code appears (no O/0 or I/1 look-alikes).
+2. Players: **Join room**, type the code and their name.
+3. Host sets **Players today**, the Mafia count, Doctor and Police on/off, and optional timers (off by default), then taps **Start game**. The app blocks Start if the numbers don't work.
+4. Each player **holds** their card to see their role, and lets go to hide it.
+5. **Night**: the host reads the "Say next" lines (Mafia, Doctor, Police wake up and point). Then **Start day**.
+6. **Day**: the host announces what happened and taps the player who was knocked out, then **Mark out**. The team argues and votes out loud; the host taps the chosen player, then **Voted out**. Tapped the wrong one? Tap again and **Bring back**.
+7. The app checks for a winner after every change: **Village wins** when no Mafia is left, **Mafia wins** when Mafia are as many as everyone else.
+
+## Project structure
+
+```
+src/
+  app/                    <- SCREENS (Expo Router: file name = URL)
+    _layout.tsx           loads fonts, wraps every screen
+    index.tsx             home: Create room / Join room
+    join.tsx              player types code + name
+    host/[code].tsx       host dashboard (Setup tab / Live tab)
+    play/[code].tsx       player's phone (lobby, role card, who is in, game over)
+    +not-found.tsx        unknown address -> home
+  screens/host/           bigger pieces of the host dashboard
+    SetupTab.tsx          room code, lobby, rules, Start game
+    LiveTab.tsx           night/day, player cards, mark out, story log, game over
+    narration.ts          the "Say next" lines for each phase
+  game/                   <- GAME LOGIC (no UI)
+    types.ts              data shapes (RoomState, Player, GameSettings, Role...)
+    rules.ts              pure rules: room code, deal roles, setup checks, win check
+    useRoom.ts            React hooks: live room data, my role, countdown
+    identity.ts           small storage helper (which player am I on this device)
+    backend/
+      GameBackend.ts      the interface every backend implements
+      localBackend.ts     demo mode: data in localStorage
+      supabaseBackend.ts  online mode: Supabase tables + functions + realtime
+      index.ts            picks one: Supabase keys present? -> online, else demo
+  ui/                     <- LOOK AND FEEL
+    theme.ts              colours, fonts, role names and missions
+    components.tsx        Screen, Title, Card, CartoonButton, Stepper, Toggle, PhaseBanner...
+    RoleArt.tsx           the cartoon characters, moon, sun and "poof" cloud (SVG)
+    RoleCard.tsx          the hold-to-reveal flip card
+supabase/schema.sql       tables, security rules and server functions
+scripts/check-rules.ts    quick tests for rules.ts
+```
+
+**The one idea to remember:** screens never talk to a database directly. They call `backend.something()` from `src/game/backend`. `GameBackend.ts` is like a Java interface, and `localBackend` and `supabaseBackend` are its two implementations. That's why demo mode and online mode share every screen.
+
+## Connect Supabase later (online multiplayer)
+
+1. Create a free project at supabase.com.
+2. **Authentication -> Sign In / Providers**: turn on **Allow anonymous sign-ins**. Players never make an account; each phone gets a hidden user id.
+3. **SQL Editor -> New query**: paste all of `supabase/schema.sql` and press **Run**. You can run it again safely.
+4. Copy `.env.example` to `.env` and fill in the **Project URL** and **anon public key** (Project Settings -> API).
+5. Restart `npx expo start`. The home screen badge now says **Online**.
+
+### How the roles stay secret
+
+- Roles live in their own `roles` table, never in `players`.
+- Row Level Security: a player can read only **their own** role row; the host can read all rows of their room.
+- Phones can't write any table directly. Every change goes through a SQL function (`start_game`, `set_phase`, `set_alive`...) that first checks "are you the host of this room?".
+- Roles are shuffled and dealt **on the server** inside `start_game`, so no phone ever receives the full list.
+- Fellow Mafia names come from `my_role`; roles of players who are out (if the host allows it) come from `revealed_roles`.
+
+If you change a rule in `src/game/rules.ts`, change the matching SQL function too (demo mode uses the TypeScript, online mode uses the SQL).
+
+## What's next (from the plan)
+
+- In-app voting as an option (the Voting row already shows where it goes).
+- Optional in-app night actions for Mafia, Doctor and Police.
+- QR code on the host lobby, phone vibration, more animations.
+- Publish the web build (Vercel or Netlify) and share the link with the team.

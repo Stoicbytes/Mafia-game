@@ -1,0 +1,122 @@
+/**
+ * Host dashboard, Setup tab: room code, the lobby list, and every rule.
+ * Each change is saved straight away with backend.updateSettings().
+ */
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { backend } from '../../game/backend';
+import { roleSummary, setupProblems, suggestedMafia } from '../../game/rules';
+import type { GameSettings, RoomState } from '../../game/types';
+import { Avatar, Body, CartoonButton, Card, Chip, ErrorText, SettingRow, Stepper, Title, Toggle } from '../../ui/components';
+import { colors } from '../../ui/theme';
+
+export function SetupTab({ room }: { room: RoomState }) {
+  const [error, setError] = useState<string | null>(null);
+  const s = room.settings;
+  const joined = room.players.length;
+  const problems = setupProblems(s, joined);
+
+  // Helper: run a backend call and show any error on screen.
+  const run = (fn: () => Promise<unknown>) => fn().then(() => setError(null)).catch((e: Error) => setError(e.message));
+  const change = (patch: Partial<GameSettings>) => run(() => backend.updateSettings(room.code, { ...s, ...patch }));
+
+  return (
+    <View style={{ gap: 16 }}>
+      <View style={styles.columns}>
+        {/* ---------- Room code + lobby ---------- */}
+        <Card style={[styles.col, { gap: 12 }]}>
+          <Body color={colors.muted}>Room code</Body>
+          <View style={styles.codeBox}>
+            <Title size={64} color={colors.ink} style={{ letterSpacing: 10, textShadowColor: 'transparent' }}>{room.code}</Title>
+          </View>
+          <Body color={colors.muted} size={14}>Players open the app, tap Join room and type this code.</Body>
+
+          <View style={styles.lobbyHead}>
+            <Title size={22}>Lobby</Title>
+            <Chip label={`${joined} / ${s.playersToday} joined`} color={joined === s.playersToday ? colors.green : colors.yellow} textColor={colors.ink} />
+          </View>
+          {room.players.length === 0 && <Body color={colors.muted}>Nobody yet. Waiting for players...</Body>}
+          {room.players.map((p) => (
+            <View key={p.id} style={styles.lobbyRow}>
+              <Avatar name={p.name} />
+              <Body style={{ flex: 1 }}>{p.name}</Body>
+              <Pressable accessibilityLabel={`Remove ${p.name}`} onPress={() => run(() => backend.removePlayer(room.code, p.id))} style={styles.remove}>
+                <Body color="#fff">✕</Body>
+              </Pressable>
+            </View>
+          ))}
+          {backend.addDemoPlayers && (
+            <CartoonButton
+              small
+              kind="plain"
+              label={`+ Add demo players`}
+              onPress={() => run(() => backend.addDemoPlayers!(room.code, Math.max(1, s.playersToday - joined)))}
+            />
+          )}
+        </Card>
+
+        {/* ---------- Rules ---------- */}
+        <Card style={[styles.col, { gap: 4 }]}>
+          <Title size={22}>Today's game</Title>
+          <SettingRow label="Players today" hint="Changes every day, so set it fresh">
+            <Stepper value={s.playersToday} min={4} max={30} onChange={(v) => change({ playersToday: v })} />
+          </SettingRow>
+          <SettingRow label="Mafia" hint={`Suggested for ${s.playersToday}: ${suggestedMafia(s.playersToday)}`}>
+            <Stepper value={s.mafiaCount} min={1} max={10} onChange={(v) => change({ mafiaCount: v })} />
+          </SettingRow>
+          <SettingRow label="Doctor" hint="Saves one person each night">
+            <View style={styles.inline}>
+              {s.doctorOn && <Stepper value={s.doctorCount} min={1} max={3} onChange={(v) => change({ doctorCount: v })} />}
+              <Toggle value={s.doctorOn} onChange={(v) => change({ doctorOn: v })} />
+            </View>
+          </SettingRow>
+          <SettingRow label="Police" hint="Checks one person each night">
+            <View style={styles.inline}>
+              {s.policeOn && <Stepper value={s.policeCount} min={1} max={3} onChange={(v) => change({ policeCount: v })} />}
+              <Toggle value={s.policeOn} onChange={(v) => change({ policeOn: v })} />
+            </View>
+          </SettingRow>
+          <SettingRow label="Show role when someone is out">
+            <Toggle value={s.revealRoleOnOut} onChange={(v) => change({ revealRoleOnOut: v })} />
+          </SettingRow>
+          <SettingRow label="Voting" hint="The team votes out loud; you tap who is out. In-app voting comes in a later phase.">
+            <Chip label="Out loud" color={colors.yellow} textColor={colors.ink} />
+          </SettingRow>
+          <SettingRow label="Timers" hint="Off by default. Turn on if you want a countdown.">
+            <Toggle value={s.timersOn} onChange={(v) => change({ timersOn: v })} />
+          </SettingRow>
+          {s.timersOn && (
+            <>
+              <SettingRow label="Night length">
+                <Stepper value={s.nightSeconds} min={15} max={300} step={15} suffix="s" onChange={(v) => change({ nightSeconds: v })} />
+              </SettingRow>
+              <SettingRow label="Day length">
+                <Stepper value={s.daySeconds} min={30} max={900} step={30} suffix="s" onChange={(v) => change({ daySeconds: v })} />
+              </SettingRow>
+            </>
+          )}
+        </Card>
+      </View>
+
+      {/* ---------- Summary + Start ---------- */}
+      <Card color={colors.panelLight} style={{ gap: 10 }}>
+        <Title size={22} color={colors.yellow}>{roleSummary(s, s.playersToday)}</Title>
+        {problems.map((p) => (
+          <Body key={p} color={colors.red} size={14}>• {p}</Body>
+        ))}
+        <ErrorText message={error} />
+        <CartoonButton label="Start game" disabled={problems.length > 0} onPress={() => run(() => backend.startGame(room.code))} />
+      </Card>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  columns: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
+  col: { flexGrow: 1, flexBasis: 340 },
+  codeBox: { backgroundColor: colors.yellow, borderWidth: 3, borderColor: colors.ink, borderRadius: 20, alignItems: 'center', paddingVertical: 8 },
+  lobbyHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
+  lobbyRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  remove: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+});
