@@ -5,132 +5,112 @@
  * Used automatically when EXPO_PUBLIC_SUPABASE_URL and
  * EXPO_PUBLIC_SUPABASE_ANON_KEY are set (see .env.example and README).
  *
- * How it works:
- *  - Each device signs in anonymously (no sign-up), which gives it a user id.
- *  - Reads go straight to the tables; RLS rules decide which rows we get.
- *  - Writes call the SQL functions in supabase/schema.sql (supabase.rpc).
- *  - Realtime tells us when rooms/players/events change; we then reload the room.
+ * How it works (no sign-in at all):
+ *  - Each phone has a long random secret (identity.ts -> getDeviceSecret).
+ *  - Every read and write is a SQL function call (supabase.rpc) that gets the
+ *    secret as p_secret. The database checks it, so a phone only ever sees
+ *    what it is allowed to see (its own role, or all roles for the host).
+ *  - Live updates: every 2 seconds we ask get_room again ("polling"), and
+ *    right after this phone changes something we ask immediately.
  */
-import { Platform } from 'react-native';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { GameBackend } from './GameBackend';
 import type { GameEvent, GameSettings, MyRole, Player, Role, RoomState } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
+import { getDeviceSecret } from '../identity';
 
-// On web use sessionStorage so each tab is a separate "device" (handy for testing).
-const webStorage = {
-  getItem: (k: string) => (typeof window !== 'undefined' ? window.sessionStorage.getItem(k) : null),
-  setItem: (k: string, v: string) => window.sessionStorage.setItem(k, v),
-  removeItem: (k: string) => window.sessionStorage.removeItem(k),
-};
+const POLL_MS = 2000;
 
 let client: SupabaseClient | null = null;
 function db(): SupabaseClient {
   if (!client) {
     client = createClient(process.env.EXPO_PUBLIC_SUPABASE_URL!, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!, {
-      auth: {
-        storage: Platform.OS === 'web' ? webStorage : AsyncStorage,
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: false,
-      },
+      // We never sign in, so switch off everything to do with sessions.
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
   }
   return client;
 }
 
-/**
- * Make sure this device is signed in (anonymously) and return its user id.
- * Several screens may ask at the same moment on first open, so we share one
- * sign-in promise; otherwise one phone could accidentally create two users.
- */
-let signingIn: Promise<string> | null = null;
-async function ensureUser(): Promise<string> {
-  const { data } = await db().auth.getSession();
-  if (data.session) return data.session.user.id;
-  if (!signingIn) {
-    signingIn = db()
-      .auth.signInAnonymously()
-      .then(({ data: signed, error }) => {
-        if (error || !signed.user) throw new Error(error?.message ?? 'Could not sign in');
-        return signed.user.id;
-      })
-      .finally(() => {
-        signingIn = null;
-      });
-  }
-  return signingIn;
-}
-
-/** Call a SQL function and turn a database error into a normal JS error. */
+/** Call a SQL function with this phone's secret added, and turn errors into normal JS errors. */
 async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> {
-  await ensureUser();
-  const { data, error } = await db().rpc(fn, args);
+  const { data, error } = await db().rpc(fn, { p_secret: await getDeviceSecret(), ...args });
   if (error) throw new Error(error.message);
   return data as T;
 }
 
-/** Load a room and turn database rows (snake_case) into our RoomState (camelCase). */
-async function loadRoom(code: string): Promise<RoomState | null> {
-  await ensureUser();
-  const { data: room } = await db().from('rooms').select('*').eq('code', code.toUpperCase()).maybeSingle();
-  if (!room) return null;
+/** The JSON that get_room returns (snake_case, straight from SQL). */
+interface RoomJson {
+  code: string;
+  status: RoomState['status'];
+  phase: RoomState['phase'];
+  round: number;
+  settings: GameSettings;
+  winner: RoomState['winner'];
+  timer_ends_at: string | null;
+  you_are_host: boolean;
+  you_player_id: string | null;
+  players: { id: string; name: string; is_alive: boolean; out_round: number | null; out_phase: 'night' | 'day' | null; revealed_role: Role | null }[];
+  events: { id: number; round: number; phase: 'night' | 'day' | null; message: string; created_at: string }[];
+}
 
-  const [{ data: players }, { data: events }, { data: revealed }] = await Promise.all([
-    db().from('players').select('*').eq('room_id', room.id).order('joined_at'),
-    db().from('events').select('*').eq('room_id', room.id).order('id'),
-    db().rpc('revealed_roles', { p_code: room.code }),
-  ]);
-  const revealedMap = new Map<string, Role>(
-    ((revealed ?? []) as { player_id: string; role: Role }[]).map((r) => [r.player_id, r.role]),
-  );
-
+/** Turn the SQL JSON into the RoomState shape every screen uses. */
+function toRoomState(r: RoomJson): RoomState {
   return {
-    code: room.code,
-    hostId: room.host_user_id,
-    status: room.status,
-    phase: room.phase,
-    round: room.round,
-    settings: { ...DEFAULT_SETTINGS, ...(room.settings as GameSettings) },
-    winner: room.winner,
-    timerEndsAt: room.timer_ends_at,
-    players: (players ?? []).map(
+    code: r.code,
+    hostId: '', // not needed online: youAreHost says it
+    status: r.status,
+    phase: r.phase,
+    round: r.round,
+    settings: { ...DEFAULT_SETTINGS, ...r.settings },
+    winner: r.winner,
+    timerEndsAt: r.timer_ends_at,
+    youAreHost: r.you_are_host,
+    youPlayerId: r.you_player_id,
+    players: r.players.map(
       (p): Player => ({
         id: p.id,
         name: p.name,
         isAlive: p.is_alive,
-        outIn: p.out_round ? { round: p.out_round, phase: p.out_phase } : null,
-        revealedRole: revealedMap.get(p.id) ?? null,
+        outIn: p.out_round && p.out_phase ? { round: p.out_round, phase: p.out_phase } : null,
+        revealedRole: p.revealed_role,
       }),
     ),
-    events: (events ?? []).map(
-      (e): GameEvent => ({
-        id: String(e.id),
-        round: e.round,
-        phase: e.phase,
-        message: e.message,
-        createdAt: e.created_at,
-      }),
+    events: r.events.map(
+      (e): GameEvent => ({ id: String(e.id), round: e.round, phase: e.phase, message: e.message, createdAt: e.created_at }),
     ),
   };
 }
 
+async function loadRoom(code: string): Promise<RoomState | null> {
+  const json = await rpc<RoomJson | null>('get_room', { p_code: code });
+  return json ? toRoomState(json) : null;
+}
+
+// ---- "ask again now" after this phone changes something ----
+const pokers = new Map<string, Set<() => void>>();
+function pokeRoom(code: string) {
+  pokers.get(code.toUpperCase())?.forEach((f) => f());
+}
+/** Run a write, then refresh the room straight away. */
+async function write(code: string, fn: string, args: Record<string, unknown> = {}) {
+  await rpc(fn, { p_code: code, ...args });
+  pokeRoom(code);
+}
+
 export const supabaseBackend: GameBackend = {
   mode: 'supabase',
-  getMyId: ensureUser,
 
   createRoom: (settings) => rpc<string>('create_room', { p_settings: settings }),
   joinRoom: (code, name) => rpc<string>('join_room', { p_code: code, p_name: name }),
-  removePlayer: (code, playerId) => rpc('remove_player', { p_code: code, p_player: playerId }).then(() => {}),
-  updateSettings: (code, settings) => rpc('update_settings', { p_code: code, p_settings: settings }).then(() => {}),
-  startGame: (code) => rpc('start_game', { p_code: code }).then(() => {}),
-  setPhase: (code, phase) => rpc('set_phase', { p_code: code, p_phase: phase }).then(() => {}),
-  setAlive: (code, playerId, alive) =>
-    rpc('set_alive', { p_code: code, p_player: playerId, p_alive: alive }).then(() => {}),
-  setTimer: (code, seconds) => rpc('set_timer', { p_code: code, p_seconds: seconds }).then(() => {}),
-  endGame: (code) => rpc('end_game', { p_code: code }).then(() => {}),
-  backToLobby: (code) => rpc('back_to_lobby', { p_code: code }).then(() => {}),
+  removePlayer: (code, playerId) => write(code, 'remove_player', { p_player: playerId }),
+  updateSettings: (code, settings) => write(code, 'update_settings', { p_settings: settings }),
+  startGame: (code) => write(code, 'start_game'),
+  setPhase: (code, phase) => write(code, 'set_phase', { p_phase: phase }),
+  setAlive: (code, playerId, alive) => write(code, 'set_alive', { p_player: playerId, p_alive: alive }),
+  setTimer: (code, seconds) => write(code, 'set_timer', { p_seconds: seconds }),
+  endGame: (code) => write(code, 'end_game'),
+  backToLobby: (code) => write(code, 'back_to_lobby'),
 
   getRoom: loadRoom,
 
@@ -140,34 +120,53 @@ export const supabaseBackend: GameBackend = {
   },
 
   async getAllRoles(code) {
-    // RLS only returns every row to the host; players get just their own.
-    const room = await loadRoom(code);
-    if (!room) return {};
-    const { data: rows } = await db()
-      .from('roles')
-      .select('player_id, role, rooms!inner(code)')
-      .eq('rooms.code', room.code);
+    const rows = await rpc<{ player_id: string; role: Role }[]>('host_roles', { p_code: code });
     const result: Record<string, Role> = {};
-    (rows ?? []).forEach((r: { player_id: string; role: Role }) => (result[r.player_id] = r.role));
+    (rows ?? []).forEach((r) => (result[r.player_id] = r.role));
     return result;
   },
 
   subscribe(code, onChange) {
     let stopped = false;
-    const reload = () => loadRoom(code).then((r) => !stopped && onChange(r)).catch(() => {});
-    reload();
+    let last = ''; // only re-render when something really changed
+    let busy = false;
+    let again = false; // a poke arrived while we were already asking
 
-    // One channel per room; any change to these tables -> reload the whole room.
-    // (Simple and easy to follow. Fine for a party of ~15 people.)
-    const channel = db().channel(`room-${code}`);
-    for (const table of ['rooms', 'players', 'events']) {
-      channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
-    }
-    channel.subscribe();
+    const check = async (): Promise<void> => {
+      if (stopped) return;
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        const room = await loadRoom(code);
+        const key = JSON.stringify(room);
+        if (!stopped && key !== last) {
+          last = key;
+          onChange(room);
+        }
+      } catch {
+        /* network hiccup: try again on the next tick */
+      } finally {
+        busy = false;
+      }
+      if (again) {
+        again = false;
+        return check();
+      }
+    };
 
+    const key = code.toUpperCase();
+    if (!pokers.has(key)) pokers.set(key, new Set());
+    pokers.get(key)!.add(check);
+
+    check(); // right away
+    const timer = setInterval(check, POLL_MS);
     return () => {
       stopped = true;
-      db().removeChannel(channel);
+      clearInterval(timer);
+      pokers.get(key)?.delete(check);
     };
   },
 };

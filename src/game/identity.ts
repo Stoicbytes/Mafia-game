@@ -61,3 +61,49 @@ export const myPlayerIn = {
   set: (code: string, playerId: string) => deviceStorage.setItem(`mafia.player.${code}`, playerId),
   clear: (code: string) => deviceStorage.removeItem(`mafia.player.${code}`),
 };
+
+/**
+ * ONLINE MODE identity: a long random secret made once per phone and kept
+ * in the browser's localStorage (or AsyncStorage on a native phone), so the
+ * same phone is recognised even after the browser is closed and reopened.
+ *
+ * The server never stores this secret, only a hash of it (see schema.sql).
+ * Keep it private: whoever has it can act as this phone.
+ */
+let cachedSecret: string | null = null;
+
+function newSecret(): string {
+  const bytes = new Uint8Array(32);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes); // strong randomness (all browsers)
+  } else {
+    // Fallback for old native runtimes without Web Crypto.
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); // 64 hex chars
+}
+
+export async function getDeviceSecret(): Promise<string> {
+  if (cachedSecret) return cachedSecret;
+  const KEY = 'mafia.deviceSecret';
+  let secret: string | null = null;
+  if (Platform.OS === 'web') {
+    try {
+      secret = window.localStorage.getItem(KEY);
+      if (!secret) {
+        secret = newSecret();
+        window.localStorage.setItem(KEY, secret);
+      }
+    } catch {
+      secret = secret ?? newSecret(); // storage blocked: works until the page is closed
+    }
+  } else {
+    secret = await AsyncStorage.getItem(KEY);
+    if (!secret) {
+      secret = newSecret();
+      await AsyncStorage.setItem(KEY, secret);
+    }
+  }
+  cachedSecret = secret;
+  return secret;
+}

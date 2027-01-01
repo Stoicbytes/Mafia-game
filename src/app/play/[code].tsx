@@ -22,22 +22,25 @@ export default function PlayerScreen() {
   // `as` is only used by the local demo's "peek at a phone" buttons.
   const { code, as } = useLocalSearchParams<{ code: string; as?: string }>();
   const peeking = backend.mode === 'local' && !!as;
-  const [playerId, setPlayerId] = useState<string | null | undefined>(undefined);
+  const [storedId, setStoredId] = useState<string | null | undefined>(undefined);
   const { room, loading } = useRoom(code);
-  const myRole = useMyRole(code, playerId ?? null, room);
+  // Who am I? Demo peek -> that player. Online -> the server tells us (room.youPlayerId).
+  // Otherwise -> the player id this device saved when it joined.
+  const playerId = peeking ? as! : (room?.youPlayerId ?? storedId ?? null);
+  const myRole = useMyRole(code, playerId, room);
   const secondsLeft = useCountdown(room?.timerEndsAt ?? null);
 
   useEffect(() => {
-    if (peeking) setPlayerId(as!);
-    else myPlayerIn.get(code).then((id) => setPlayerId(id));
-  }, [code, as, peeking]);
+    myPlayerIn.get(code).then((id) => setStoredId(id));
+  }, [code]);
 
   // Not joined on this device -> go to the join screen with the code filled in.
+  const notJoined = !loading && storedId !== undefined && !playerId;
   useEffect(() => {
-    if (playerId === null) router.replace(`/join?code=${code}`);
-  }, [playerId, code]);
+    if (notJoined) router.replace(`/join/${code}`);
+  }, [notJoined, code]);
 
-  if (loading || playerId === undefined) return <Screen><Body>Loading...</Body></Screen>;
+  if (loading || storedId === undefined || notJoined) return <Screen><Body>Loading...</Body></Screen>;
   if (!room) return <Gone text="This room doesn't exist any more." />;
   const me = room.players.find((p) => p.id === playerId);
   if (!me) return <Gone text="You're not in this room. The host may have removed you." code={code} />;
@@ -144,7 +147,7 @@ function Gone({ text, code }: { text: string; code?: string }) {
   return (
     <Screen>
       <Title size={28} style={{ textAlign: 'center', marginTop: 40 }}>{text}</Title>
-      <CartoonButton label="Join a room" onPress={() => router.replace(code ? `/join?code=${code}` : '/join')} style={{ alignSelf: 'center' }} />
+      <CartoonButton label="Join a room" onPress={() => router.replace(code ? `/join/${code}` : '/join')} style={{ alignSelf: 'center' }} />
     </Screen>
   );
 }

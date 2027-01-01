@@ -1,45 +1,46 @@
 -- =====================================================================
---  Mafia Night: Supabase schema
---  Run this whole file once in Supabase -> SQL Editor -> New query -> Run.
+--  Mafia Night: Supabase schema (no sign-in version)
+--  Fresh install: run this whole file once in Supabase -> SQL Editor.
+--  Upgrading from the first version: run migrations/002_no_auth.sql instead.
 --
 --  Big idea:
---   * Phones can only READ tables (and only the rows the RLS rules allow).
---   * Every WRITE goes through a server function (RPC) that checks
---     "are you the host?", "is the game in the right state?" etc.
---   * Roles live in their own table, so the public player list never
---     carries anyone's role.
---
---  Needs: Authentication -> Sign In / Providers -> "Allow anonymous sign-ins" ON.
+--   * Nobody signs in. Each phone makes a long random SECRET once and keeps it
+--     in the browser (localStorage). That secret is the phone's identity.
+--   * The database only stores a SHA-256 HASH of each secret, never the secret.
+--   * Phones can't read or write any table directly. They call functions (RPCs)
+--     and pass their secret; each function checks "are you the host?" or
+--     "are you a player in this room?" before it returns or changes anything.
+--   * Roles live in their own table, and only my_role / host_roles hand them out.
 -- =====================================================================
 
 -- ---------- Tables ----------------------------------------------------
 
 create table if not exists public.rooms (
-  id            uuid primary key default gen_random_uuid(),
-  code          text not null unique,
-  host_user_id  uuid not null,
-  status        text not null default 'lobby' check (status in ('lobby','playing','ended')),
-  phase         text check (phase in ('night','day')),
-  round         int  not null default 0,
-  settings      jsonb not null,
-  winner        text check (winner in ('mafia','village')),
-  timer_ends_at timestamptz,
-  created_at    timestamptz not null default now()
+  id               uuid primary key default gen_random_uuid(),
+  code             text not null unique,
+  host_secret_hash text not null,          -- hash of the host phone's secret
+  status           text not null default 'lobby' check (status in ('lobby','playing','ended')),
+  phase            text check (phase in ('night','day')),
+  round            int  not null default 0,
+  settings         jsonb not null,
+  winner           text check (winner in ('mafia','village')),
+  timer_ends_at    timestamptz,
+  created_at       timestamptz not null default now()
 );
 
 create table if not exists public.players (
   id          uuid primary key default gen_random_uuid(),
   room_id     uuid not null references public.rooms(id) on delete cascade,
-  user_id     uuid not null,
+  secret_hash text not null,               -- hash of this player's phone secret
   name        text not null check (char_length(name) between 1 and 20),
   is_alive    boolean not null default true,
   out_round   int,
   out_phase   text check (out_phase in ('night','day')),
   joined_at   timestamptz not null default now(),
-  unique (room_id, user_id)
+  unique (room_id, secret_hash)            -- one player per phone per room
 );
 
--- SECRET: who has which role. Only the player themself and the host can read a row.
+-- SECRET: who has which role. Only my_role (your own) and host_roles (host) read it.
 create table if not exists public.roles (
   player_id uuid primary key references public.players(id) on delete cascade,
   room_id   uuid not null references public.rooms(id) on delete cascade,
@@ -60,28 +61,35 @@ create index if not exists players_room_idx on public.players(room_id);
 create index if not exists roles_room_idx   on public.roles(room_id);
 create index if not exists events_room_idx  on public.events(room_id);
 
--- ---------- Helper checks ---------------------------------------------
--- "security definer" = runs with the owner's rights, so these can look
--- at tables without tripping over the RLS rules below (avoids recursion).
+-- Lock every table: RLS on with NO policies, and no table rights for phones.
+-- The only way in is through the functions below.
+alter table public.rooms   enable row level security;
+alter table public.players enable row level security;
+alter table public.roles   enable row level security;
+alter table public.events  enable row level security;
+revoke all on public.rooms, public.players, public.roles, public.events from anon, authenticated;
 
-create or replace function public.is_room_host(p_room uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from rooms where id = p_room and host_user_id = auth.uid());
-$$;
+-- ---------- Internal helpers (phones can't call these) ----------------
+-- "security definer" = runs with the owner's rights, so it can read the locked tables.
 
-create or replace function public.is_room_member(p_room uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from players where room_id = p_room and user_id = auth.uid());
-$$;
+-- Turns a phone secret into the hash we store. Rejects short/made-up secrets.
+create or replace function public.secret_hash(p_secret text) returns text
+language plpgsql immutable set search_path = public as $$
+begin
+  if p_secret is null or length(p_secret) < 32 then
+    raise exception 'Bad device id';
+  end if;
+  return encode(sha256(convert_to(p_secret, 'UTF8')), 'hex');
+end $$;
 
--- Find a room by code, but only if the caller hosts it.
-create or replace function public.host_room(p_code text) returns rooms
+-- The room for this code, but only if this secret belongs to its host.
+create or replace function public.host_room(p_secret text, p_code text) returns rooms
 language plpgsql stable security definer set search_path = public as $$
 declare r rooms;
 begin
   select * into r from rooms where code = upper(p_code);
   if r.id is null then raise exception 'Room not found'; end if;
-  if r.host_user_id <> auth.uid() then raise exception 'Only the host can do that'; end if;
+  if r.host_secret_hash <> secret_hash(p_secret) then raise exception 'Only the host can do that'; end if;
   return r;
 end $$;
 
@@ -91,44 +99,80 @@ language sql security definer set search_path = public as $$
   select id, round, phase, p_message from rooms where id = p_room;
 $$;
 
--- ---------- Row Level Security (who can READ what) --------------------
+-- ---------- Reading (everyone in the room) ----------------------------
 
-alter table public.rooms   enable row level security;
-alter table public.players enable row level security;
-alter table public.roles   enable row level security;
-alter table public.events  enable row level security;
+-- Everything one phone may see about a room, in one call (the app polls this).
+-- Returns null if the code is wrong or this phone is not the host / a player here.
+create or replace function public.get_room(p_secret text, p_code text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  r rooms;
+  h text := secret_hash(p_secret);
+  me_id uuid;
+  is_host boolean;
+begin
+  select * into r from rooms where code = upper(p_code);
+  if r.id is null then return null; end if;
+  is_host := (r.host_secret_hash = h);
+  select id into me_id from players where room_id = r.id and secret_hash = h;
+  if not is_host and me_id is null then return null; end if;
 
-drop policy if exists rooms_read on public.rooms;
-create policy rooms_read on public.rooms for select to authenticated
-  using (host_user_id = auth.uid() or public.is_room_member(id));
-
-drop policy if exists players_read on public.players;
-create policy players_read on public.players for select to authenticated
-  using (public.is_room_member(room_id) or public.is_room_host(room_id));
-
-drop policy if exists roles_read on public.roles;
-create policy roles_read on public.roles for select to authenticated
-  using (
-    public.is_room_host(room_id)
-    or exists (select 1 from public.players p where p.id = roles.player_id and p.user_id = auth.uid())
+  return jsonb_build_object(
+    'code', r.code, 'status', r.status, 'phase', r.phase, 'round', r.round,
+    'settings', r.settings, 'winner', r.winner, 'timer_ends_at', r.timer_ends_at,
+    'you_are_host', is_host,
+    'you_player_id', me_id,
+    'players', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', p.id, 'name', p.name, 'is_alive', p.is_alive,
+               'out_round', p.out_round, 'out_phase', p.out_phase,
+               -- a role is public only when the player is out (and the host allows it) or the game is over
+               'revealed_role', case when r.status = 'ended'
+                                       or (not p.is_alive and coalesce((r.settings->>'revealRoleOnOut')::boolean, true))
+                                     then ro.role end)
+             order by p.joined_at)
+        from players p left join roles ro on ro.player_id = p.id
+       where p.room_id = r.id), '[]'::jsonb),
+    'events', coalesce((
+      select jsonb_agg(jsonb_build_object('id', e.id, 'round', e.round, 'phase', e.phase,
+                                          'message', e.message, 'created_at', e.created_at) order by e.id)
+        from events e where e.room_id = r.id), '[]'::jsonb)
   );
+end $$;
 
-drop policy if exists events_read on public.events;
-create policy events_read on public.events for select to authenticated
-  using (public.is_room_member(room_id) or public.is_room_host(room_id));
+-- Your own role, plus the names of your fellow Mafia if you are Mafia.
+create or replace function public.my_role(p_secret text, p_code text)
+returns table (role text, fellow_mafia text[])
+language sql stable security definer set search_path = public as $$
+  select ro.role,
+         case when ro.role = 'mafia' then
+           array(select p2.name from roles r2 join players p2 on p2.id = r2.player_id
+                  where r2.room_id = ro.room_id and r2.role = 'mafia' and p2.id <> me.id
+                  order by p2.name)
+         else '{}'::text[] end
+    from rooms rm
+    join players me on me.room_id = rm.id and me.secret_hash = secret_hash(p_secret)
+    join roles ro on ro.player_id = me.id
+   where rm.code = upper(p_code);
+$$;
 
--- No insert/update/delete policies: phones cannot write tables directly.
--- They call the functions below instead.
+-- Host only: every player's role.
+create or replace function public.host_roles(p_secret text, p_code text)
+returns table (player_id uuid, role text)
+language plpgsql stable security definer set search_path = public as $$
+declare r rooms := host_room(p_secret, p_code);
+begin
+  return query select ro.player_id, ro.role from roles ro where ro.room_id = r.id;
+end $$;
 
--- ---------- Lobby functions -------------------------------------------
+-- ---------- Lobby -----------------------------------------------------
 
-create or replace function public.create_room(p_settings jsonb) returns text
+create or replace function public.create_room(p_secret text, p_settings jsonb) returns text
 language plpgsql security definer set search_path = public as $$
 declare
-  chars constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  chars constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';  -- no O/0, I/1, L
   new_code text;
 begin
-  if auth.uid() is null then raise exception 'Not signed in'; end if;
   loop
     new_code := '';
     for i in 1..4 loop
@@ -136,55 +180,55 @@ begin
     end loop;
     exit when not exists (select 1 from rooms where code = new_code);
   end loop;
-  insert into rooms(code, host_user_id, settings) values (new_code, auth.uid(), p_settings);
+  insert into rooms(code, host_secret_hash, settings) values (new_code, secret_hash(p_secret), p_settings);
   return new_code;
 end $$;
 
-create or replace function public.join_room(p_code text, p_name text) returns uuid
+create or replace function public.join_room(p_secret text, p_code text, p_name text) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
   r rooms;
   pid uuid;
+  h text := secret_hash(p_secret);
   clean text := left(btrim(p_name), 20);
 begin
-  if auth.uid() is null then raise exception 'Not signed in'; end if;
-  if clean = '' then raise exception 'Please type your name'; end if;
   select * into r from rooms where code = upper(p_code);
   if r.id is null then raise exception 'Room not found. Check the code.'; end if;
 
-  -- Rejoining from the same device: give back the same player.
-  select id into pid from players where room_id = r.id and user_id = auth.uid();
+  -- Same phone joining again (page refreshed, browser reopened): same player back.
+  select id into pid from players where room_id = r.id and secret_hash = h;
   if pid is not null then return pid; end if;
 
+  if clean = '' then raise exception 'Please type your name'; end if;
   if r.status <> 'lobby' then raise exception 'This game has already started.'; end if;
   if exists (select 1 from players where room_id = r.id and lower(name) = lower(clean)) then
     raise exception 'Someone already has that name. Try another.';
   end if;
-  insert into players(room_id, user_id, name) values (r.id, auth.uid(), clean) returning id into pid;
+  insert into players(room_id, secret_hash, name) values (r.id, h, clean) returning id into pid;
   return pid;
 end $$;
 
-create or replace function public.remove_player(p_code text, p_player uuid) returns void
+create or replace function public.remove_player(p_secret text, p_code text, p_player uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms := host_room(p_code);
+declare r rooms := host_room(p_secret, p_code);
 begin
   delete from players where id = p_player and room_id = r.id;
 end $$;
 
-create or replace function public.update_settings(p_code text, p_settings jsonb) returns void
+create or replace function public.update_settings(p_secret text, p_code text, p_settings jsonb) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms := host_room(p_code);
+declare r rooms := host_room(p_secret, p_code);
 begin
   update rooms set settings = p_settings where id = r.id;
 end $$;
 
--- ---------- Game functions (host only) --------------------------------
+-- ---------- Game (host only) ------------------------------------------
 
 -- Deals roles ON THE SERVER, so no phone ever sees the full list.
-create or replace function public.start_game(p_code text) returns void
+create or replace function public.start_game(p_secret text, p_code text) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r rooms := host_room(p_code);
+  r rooms := host_room(p_secret, p_code);
   s jsonb := r.settings;
   n_mafia  int := (s->>'mafiaCount')::int;
   n_doctor int := case when (s->>'doctorOn')::boolean then (s->>'doctorCount')::int else 0 end;
@@ -221,10 +265,10 @@ begin
   perform log_event(r.id, 'Game started. Night 1 falls.');
 end $$;
 
-create or replace function public.set_phase(p_code text, p_phase text) returns void
+create or replace function public.set_phase(p_secret text, p_code text, p_phase text) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r rooms := host_room(p_code);
+  r rooms := host_room(p_secret, p_code);
   secs int := case when p_phase = 'night' then (r.settings->>'nightSeconds')::int
                    else (r.settings->>'daySeconds')::int end;
 begin
@@ -241,10 +285,10 @@ begin
 end $$;
 
 -- Host marks someone out (or brings them back), then the win check runs.
-create or replace function public.set_alive(p_code text, p_player uuid, p_alive boolean) returns void
+create or replace function public.set_alive(p_secret text, p_code text, p_player uuid, p_alive boolean) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r rooms := host_room(p_code);
+  r rooms := host_room(p_secret, p_code);
   pname text;
   mafia_alive int;
   village_alive int;
@@ -278,26 +322,26 @@ begin
   end if;
 end $$;
 
-create or replace function public.set_timer(p_code text, p_seconds int) returns void
+create or replace function public.set_timer(p_secret text, p_code text, p_seconds int) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms := host_room(p_code);
+declare r rooms := host_room(p_secret, p_code);
 begin
   update rooms set timer_ends_at = case when p_seconds is null then null
                                         else now() + make_interval(secs => p_seconds) end
    where id = r.id;
 end $$;
 
-create or replace function public.end_game(p_code text) returns void
+create or replace function public.end_game(p_secret text, p_code text) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms := host_room(p_code);
+declare r rooms := host_room(p_secret, p_code);
 begin
   update rooms set status = 'ended', timer_ends_at = null where id = r.id;
   perform log_event(r.id, 'The host ended the game.');
 end $$;
 
-create or replace function public.back_to_lobby(p_code text) returns void
+create or replace function public.back_to_lobby(p_secret text, p_code text) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms := host_room(p_code);
+declare r rooms := host_room(p_secret, p_code);
 begin
   delete from roles where room_id = r.id;
   delete from events where room_id = r.id;
@@ -306,52 +350,21 @@ begin
    where id = r.id;
 end $$;
 
--- ---------- Reading secrets safely ------------------------------------
-
--- Your own role, plus the names of your fellow Mafia if you are Mafia.
-create or replace function public.my_role(p_code text)
-returns table (role text, fellow_mafia text[])
-language sql stable security definer set search_path = public as $$
-  select ro.role,
-         case when ro.role = 'mafia' then
-           array(select p2.name from roles r2 join players p2 on p2.id = r2.player_id
-                  where r2.room_id = ro.room_id and r2.role = 'mafia' and p2.id <> me.id
-                  order by p2.name)
-         else '{}'::text[] end
-    from rooms rm
-    join players me on me.room_id = rm.id and me.user_id = auth.uid()
-    join roles ro on ro.player_id = me.id
-   where rm.code = upper(p_code);
-$$;
-
--- Roles everyone may see: players who are out (if the reveal rule is on), or all at game over.
-create or replace function public.revealed_roles(p_code text)
-returns table (player_id uuid, role text)
-language sql stable security definer set search_path = public as $$
-  select p.id, ro.role
-    from rooms rm
-    join players p on p.room_id = rm.id
-    join roles ro on ro.player_id = p.id
-   where rm.code = upper(p_code)
-     and (public.is_room_member(rm.id) or rm.host_user_id = auth.uid())
-     and (rm.status = 'ended'
-          or (not p.is_alive and coalesce((rm.settings->>'revealRoleOnOut')::boolean, true)));
-$$;
-
--- Only signed-in users may call the functions.
-revoke execute on all functions in schema public from public, anon;
-grant  execute on all functions in schema public to authenticated;
-grant  select on public.rooms, public.players, public.roles, public.events to authenticated;
-
--- ---------- Realtime --------------------------------------------------
--- Phones listen for changes on these tables (RLS still applies).
-do $$
-begin
-  begin alter publication supabase_realtime add table public.rooms;   exception when duplicate_object then null; end;
-  begin alter publication supabase_realtime add table public.players; exception when duplicate_object then null; end;
-  begin alter publication supabase_realtime add table public.events;  exception when duplicate_object then null; end;
-end $$;
-
--- Internal helpers: only other server functions may call these, never phones.
-revoke execute on function public.log_event(uuid, text) from authenticated;
-revoke execute on function public.host_room(text) from authenticated;
+-- ---------- Who may call what -----------------------------------------
+-- Phones use the "anon" role (no sign-in). They may call ONLY the game functions.
+revoke execute on all functions in schema public from public, anon, authenticated;
+grant execute on function
+  public.get_room(text, text),
+  public.my_role(text, text),
+  public.host_roles(text, text),
+  public.create_room(text, jsonb),
+  public.join_room(text, text, text),
+  public.remove_player(text, text, uuid),
+  public.update_settings(text, text, jsonb),
+  public.start_game(text, text),
+  public.set_phase(text, text, text),
+  public.set_alive(text, text, uuid, boolean),
+  public.set_timer(text, text, int),
+  public.end_game(text, text),
+  public.back_to_lobby(text, text)
+to anon, authenticated;

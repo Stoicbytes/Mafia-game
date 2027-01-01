@@ -88,6 +88,10 @@ export interface RoomState {
   timerEndsAt: string | null;
   players: Player[];
   events: GameEvent[];
+  /** True when the phone looking at this room is the host's phone. */
+  youAreHost: boolean;
+  /** The player id of the phone looking at this room (null for the host or if unknown). */
+  youPlayerId: string | null;
 }
 
 /** What a single player is allowed to know about their own role. */

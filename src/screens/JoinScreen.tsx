@@ -1,23 +1,33 @@
 /**
  * Join screen: the player types the 4-letter code and their name.
- * The code can also come in the link: /join?code=KQ7M
+ * Scanning the host's QR code opens /join/KQ7M, so the code is already filled in.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { backend } from '../game/backend';
 import { myPlayerIn } from '../game/identity';
 import { Body, CartoonButton, Card, ErrorText, Screen, Title } from '../ui/components';
 import { colors, fonts } from '../ui/theme';
 
-export default function Join() {
-  const params = useLocalSearchParams<{ code?: string }>();
-  const [code, setCode] = useState((params.code ?? '').toUpperCase());
+export function JoinScreen({ initialCode = "" }: { initialCode?: string }) {
+  const [code, setCode] = useState(initialCode.toUpperCase().slice(0, 4));
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const ready = code.length === 4 && name.trim().length > 0;
+
+  // Came from a QR code but this phone already joined that room? Go straight back in.
+  useEffect(() => {
+    if (initialCode.length !== 4) return;
+    backend
+      .getRoom(initialCode)
+      .then((room) => {
+        if (room?.youPlayerId) router.replace(`/play/${room.code}`);
+      })
+      .catch(() => {});
+  }, [initialCode]);
 
   async function join() {
     setBusy(true);

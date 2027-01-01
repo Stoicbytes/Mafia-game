@@ -4,10 +4,8 @@
  *   Live  -> night/day and who is out (during the game)
  * Only the device that created the room may use it.
  */
-import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { backend } from '../../game/backend';
 import { useRoom } from '../../game/useRoom';
 import { Body, CartoonButton, Screen, Title } from '../../ui/components';
 import { colors, fonts } from '../../ui/theme';
@@ -19,14 +17,10 @@ import { Text } from 'react-native';
 export default function HostDashboard() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const { room, loading } = useRoom(code);
-  const [myId, setMyId] = useState<string | null>(null);
-  useEffect(() => {
-    backend.getMyId().then(setMyId);
-  }, []);
 
-  if (loading || !myId) return <Screen><Body>Loading room...</Body></Screen>;
-  if (!room) return <Message text="That room doesn't exist." />;
-  if (room.hostId !== myId) return <Message text="Only the host's device can open this dashboard." />;
+  if (loading) return <Screen><Body>Loading room...</Body></Screen>;
+  if (!room) return <Message text="That room doesn't exist, or this isn't the host's phone." />;
+  if (!room.youAreHost) return <Message text="Only the host's phone can open this dashboard." />;
 
   const tab = room.status === 'lobby' ? 'setup' : 'live';
 

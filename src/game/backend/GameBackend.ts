@@ -15,9 +15,6 @@ export interface GameBackend {
   /** 'local' or 'supabase', shown as a small badge on the home screen. */
   readonly mode: 'local' | 'supabase';
 
-  /** A stable id for this device/tab (like a user id). */
-  getMyId(): Promise<string>;
-
   // ---------- Lobby ----------
   /** Host makes a new room. Returns the 4-letter code. */
   createRoom(settings: GameSettings): Promise<string>;
@@ -47,7 +44,8 @@ export interface GameBackend {
   // ---------- Reading ----------
   /** Current room state, or null when the code doesn't exist. */
   getRoom(code: string): Promise<RoomState | null>;
-  /** The role of the player on this device (null before the game starts). */
+  /** The role of the player on this device (null before the game starts).
+   *  (Supabase finds "this device" from its secret, so it ignores playerId.) */
   getMyRole(code: string, playerId: string): Promise<MyRole | null>;
   /** Host only: every player's role, keyed by player id. */
   getAllRoles(code: string): Promise<Record<string, Role>>;

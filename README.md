@@ -44,7 +44,7 @@ On a real phone, demo mode only works on that one phone. For real games across p
 ## How a game goes
 
 1. Host: **Create room**. A 4-letter code appears (no O/0 or I/1 look-alikes).
-2. Players: **Join room**, type the code and their name.
+2. Players: scan the **QR code** on the host's screen with the phone camera (the code is filled in for them), or tap **Join room** and type the code. Then type their name.
 3. Host sets **Players today**, the Mafia count, Doctor and Police on/off, and optional timers (off by default), then taps **Start game**. The app blocks Start if the numbers don't work.
 4. Each player **holds** their card to see their role, and lets go to hide it.
 5. **Night**: the host reads the "Say next" lines (Mafia, Doctor, Police wake up and point). Then **Start day**.
@@ -86,10 +86,12 @@ src/
   app/                    <- SCREENS (Expo Router: file name = URL)
     _layout.tsx           loads fonts, wraps every screen
     index.tsx             home: Create room / Join room
-    join.tsx              player types code + name
+    join/index.tsx        /join: player types code + name
+    join/[code].tsx       /join/KQ7M: opened from the QR code, code filled in
     host/[code].tsx       host dashboard (Setup tab / Live tab)
     play/[code].tsx       player's phone (lobby, role card, who is in, game over)
     +not-found.tsx        unknown address -> home
+  screens/JoinScreen.tsx  the join form (used by both join routes)
   screens/host/           bigger pieces of the host dashboard
     SetupTab.tsx          room code, lobby, rules, Start game
     LiveTab.tsx           night/day, player cards, mark out, story log, game over
@@ -98,40 +100,51 @@ src/
     types.ts              data shapes (RoomState, Player, GameSettings, Role...)
     rules.ts              pure rules: room code, deal roles, setup checks, win check
     useRoom.ts            React hooks: live room data, my role, countdown
-    identity.ts           small storage helper (which player am I on this device)
+    identity.ts           this phone's identity (demo: per tab; online: secret in localStorage)
     backend/
       GameBackend.ts      the interface every backend implements
       localBackend.ts     demo mode: data in localStorage
-      supabaseBackend.ts  online mode: Supabase tables + functions + realtime
+      supabaseBackend.ts  online mode: Supabase SQL functions + polling every 2 s
       index.ts            picks one: Supabase keys present? -> online, else demo
   ui/                     <- LOOK AND FEEL
     theme.ts              colours, fonts, role names and missions
     components.tsx        Screen, Title, Card, CartoonButton, Stepper, Toggle, PhaseBanner...
     RoleArt.tsx           the cartoon characters, moon, sun and "poof" cloud (SVG)
     RoleCard.tsx          the hold-to-reveal flip card
+    QrCode.tsx            draws the join QR code (uses the "qrcode" library)
 public/                   index.html (phone settings), manifest.json and icons for "Add to Home screen"
-supabase/schema.sql       tables, security rules and server functions
+supabase/schema.sql       tables, locks and server functions (fresh install)
+supabase/migrations/      001 = first version, 002 = switch to no sign-in
 vercel.json               build settings for Vercel
 scripts/check-rules.ts    quick tests for rules.ts
 ```
 
 **The one idea to remember:** screens never talk to a database directly. They call `backend.something()` from `src/game/backend`. `GameBackend.ts` is like a Java interface, and `localBackend` and `supabaseBackend` are its two implementations. That's why demo mode and online mode share every screen.
 
-## Connect Supabase later (online multiplayer)
+## Connect Supabase (online multiplayer)
+
+No sign-in is needed: players just scan the QR code (or type the code) and their name.
 
 1. Create a free project at supabase.com.
-2. **Authentication -> Sign In / Providers**: turn on **Allow anonymous sign-ins**. Players never make an account; each phone gets a hidden user id.
-3. **SQL Editor -> New query**: paste all of `supabase/schema.sql` and press **Run**. You can run it again safely.
-4. Copy `.env.example` to `.env` and fill in the **Project URL** and **anon public key** (Project Settings -> API).
-5. Restart `npx expo start`. The home screen badge now says **Online**.
+2. **SQL Editor -> New query**: paste all of `supabase/schema.sql` and press **Run**. (Upgrading a project that ran the first version? Run `supabase/migrations/002_no_auth.sql` instead.)
+3. Copy `.env.example` to `.env` and fill in the **Project URL** and the **publishable (anon) key** (Project Settings -> API).
+4. Restart `npx expo start`. The home screen badge now says **Online**.
+
+### How it works without accounts
+
+- The first time a phone opens the app, it makes a long random **secret** and keeps it in the browser (`localStorage`). That secret is the phone's identity, so closing and reopening the browser puts you back in your room.
+- The database never stores the secret itself, only its SHA-256 hash.
+- Phones **cannot read or write any table**. Every action is a SQL function (`get_room`, `join_room`, `start_game`, `set_alive`...) that receives the secret and checks "are you the host?" or "are you a player here?" first.
+- Live updates: each phone asks `get_room` every 2 seconds, and straight away after it changes something.
 
 ### How the roles stay secret
 
 - Roles live in their own `roles` table, never in `players`.
-- Row Level Security: a player can read only **their own** role row; the host can read all rows of their room.
-- Phones can't write any table directly. Every change goes through a SQL function (`start_game`, `set_phase`, `set_alive`...) that first checks "are you the host of this room?".
-- Roles are shuffled and dealt **on the server** inside `start_game`, so no phone ever receives the full list.
-- Fellow Mafia names come from `my_role`; roles of players who are out (if the host allows it) come from `revealed_roles`.
+- `my_role` returns only **your own** role (plus your fellow Mafia's names if you are Mafia); `host_roles` returns all roles, but only to the host's secret.
+- `get_room` shows a role only for players who are out (if the host allows it) or when the game is over.
+- Roles are shuffled and dealt **on the server** inside `start_game`.
+
+Testing online mode on one computer: each phone's secret lives in that browser, so use different browsers or private windows to be different players.
 
 If you change a rule in `src/game/rules.ts`, change the matching SQL function too (demo mode uses the TypeScript, online mode uses the SQL).
 
@@ -139,4 +152,4 @@ If you change a rule in `src/game/rules.ts`, change the matching SQL function to
 
 - In-app voting as an option (the Voting row already shows where it goes).
 - Optional in-app night actions for Mafia, Doctor and Police.
-- QR code on the host lobby, phone vibration, more animations.
+- Phone vibration, more animations.

@@ -18,7 +18,7 @@ import { checkWinner, dealRoles, makeRoomCode } from '../rules';
 import { deviceStorage, randomId } from '../identity';
 
 /** What we save for each room: the public state plus the secret roles. */
-interface StoredRoom extends RoomState {
+interface StoredRoom extends Omit<RoomState, 'youAreHost' | 'youPlayerId'> {
   roles: Record<string, Role>;
 }
 interface Db {
@@ -91,11 +91,13 @@ function addEvent(room: StoredRoom, message: string) {
 }
 
 /** Strip the secret roles before handing the room to a screen. */
-function toPublic(room: StoredRoom): RoomState {
+function toPublic(room: StoredRoom, viewerId: string): RoomState {
   const { roles, ...pub } = room;
   const revealAll = room.status === 'ended';
   return {
     ...pub,
+    youAreHost: room.hostId === viewerId,
+    youPlayerId: null, // demo mode remembers the player id per tab (see identity.ts)
     players: room.players.map((p) => ({
       ...p,
       revealedRole:
@@ -117,7 +119,6 @@ async function myId(): Promise<string> {
 
 export const localBackend: GameBackend = {
   mode: 'local',
-  getMyId: myId,
 
   async createRoom(settings: GameSettings) {
     const db = load();
@@ -258,7 +259,7 @@ export const localBackend: GameBackend = {
 
   async getRoom(code) {
     const room = load().rooms[code];
-    return room ? toPublic(room) : null;
+    return room ? toPublic(room, await myId()) : null;
   },
 
   async getMyRole(code, playerId): Promise<MyRole | null> {
@@ -277,9 +278,9 @@ export const localBackend: GameBackend = {
   },
 
   subscribe(code, onChange) {
-    const listener = () => {
+    const listener = async () => {
       const room = load().rooms[code];
-      onChange(room ? toPublic(room) : null);
+      onChange(room ? toPublic(room, await myId()) : null);
     };
     listeners.add(listener);
     listener(); // send the current state straight away

@@ -9,12 +9,14 @@ import { roleSummary, setupProblems, suggestedMafia } from '../../game/rules';
 import type { GameSettings, RoomState } from '../../game/types';
 import { Avatar, Body, CartoonButton, Card, Chip, ErrorText, SettingRow, Stepper, Title, Toggle } from '../../ui/components';
 import { colors } from '../../ui/theme';
+import { QrCode, joinUrl } from '../../ui/QrCode';
 
 export function SetupTab({ room }: { room: RoomState }) {
   const [error, setError] = useState<string | null>(null);
   const s = room.settings;
   const joined = room.players.length;
   const problems = setupProblems(s, joined);
+  const url = joinUrl(room.code); // what the QR code opens
 
   // Helper: run a backend call and show any error on screen.
   const run = (fn: () => Promise<unknown>) => fn().then(() => setError(null)).catch((e: Error) => setError(e.message));
@@ -29,7 +31,13 @@ export function SetupTab({ room }: { room: RoomState }) {
           <View style={styles.codeBox}>
             <Title size={64} color={colors.ink} style={{ letterSpacing: 10, textShadowColor: 'transparent' }}>{room.code}</Title>
           </View>
-          <Body color={colors.muted} size={14}>Players open the app, tap Join room and type this code.</Body>
+          {url ? (
+            <View style={styles.qrBox}>
+              <QrCode value={url} size={200} />
+              <Body color={colors.ink} size={14} style={{ textAlign: 'center' }}>Scan with the phone camera to join</Body>
+            </View>
+          ) : null}
+          <Body color={colors.muted} size={14}>Or open the app, tap Join room and type the code.</Body>
 
           <View style={styles.lobbyHead}>
             <Title size={22}>Lobby</Title>
@@ -115,6 +123,7 @@ const styles = StyleSheet.create({
   columns: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
   col: { flexGrow: 1, flexBasis: 340 },
   codeBox: { backgroundColor: colors.yellow, borderWidth: 3, borderColor: colors.ink, borderRadius: 20, alignItems: 'center', paddingVertical: 8 },
+  qrBox: { alignSelf: 'center', alignItems: 'center', gap: 6, backgroundColor: '#fff', padding: 12, borderRadius: 20, borderWidth: 3, borderColor: colors.ink },
   lobbyHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
   lobbyRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   remove: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
