@@ -40,13 +40,27 @@ function db(): SupabaseClient {
   return client;
 }
 
-/** Make sure this device is signed in (anonymously) and return its user id. */
+/**
+ * Make sure this device is signed in (anonymously) and return its user id.
+ * Several screens may ask at the same moment on first open, so we share one
+ * sign-in promise; otherwise one phone could accidentally create two users.
+ */
+let signingIn: Promise<string> | null = null;
 async function ensureUser(): Promise<string> {
   const { data } = await db().auth.getSession();
   if (data.session) return data.session.user.id;
-  const { data: signed, error } = await db().auth.signInAnonymously();
-  if (error || !signed.user) throw new Error(error?.message ?? 'Could not sign in');
-  return signed.user.id;
+  if (!signingIn) {
+    signingIn = db()
+      .auth.signInAnonymously()
+      .then(({ data: signed, error }) => {
+        if (error || !signed.user) throw new Error(error?.message ?? 'Could not sign in');
+        return signed.user.id;
+      })
+      .finally(() => {
+        signingIn = null;
+      });
+  }
+  return signingIn;
 }
 
 /** Call a SQL function and turn a database error into a normal JS error. */

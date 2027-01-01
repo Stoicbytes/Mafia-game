@@ -351,3 +351,7 @@ begin
   begin alter publication supabase_realtime add table public.players; exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.events;  exception when duplicate_object then null; end;
 end $$;
+
+-- Internal helpers: only other server functions may call these, never phones.
+revoke execute on function public.log_event(uuid, text) from authenticated;
+revoke execute on function public.host_room(text) from authenticated;
