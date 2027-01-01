@@ -228,6 +228,6 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: fonts.bodyHeavy, fontSize: 13 },
   avatar: { width: 44, height: 44, borderRadius: 22, borderWidth: 3, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontFamily: fonts.title, fontSize: 20, color: colors.ink, marginTop: 2 },
-  banner: { flexDirection: 'row', alignItems: 'center' },
+  banner: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
   error: { backgroundColor: colors.red, borderWidth: 3, borderColor: colors.ink, borderRadius: 14, padding: 10 },
 });

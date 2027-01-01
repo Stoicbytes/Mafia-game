@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- viewport-fit=cover lets the app use the full screen on phones with a notch;
+         the SafeAreaView in each screen keeps content away from the notch. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Mafia Night</title>
+    <meta name="description" content="Cartoon Mafia party game for the team." />
+    <meta name="theme-color" content="#1B1F3B" />
+    <!-- "Add to Home screen" support: opens full screen like a real app -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Mafia" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="icon" type="image/png" href="/icon-48.png" />
+    <style id="expo-reset">
+      html, body { height: 100%; }
+      body { overflow: hidden; margin: 0; background: #1B1F3B; overscroll-behavior: none; }
+      #root { display: flex; height: 100%; flex: 1; }
+      /* Phone browsers: no grey flash on tap, and no text-select / copy menu
+         when a player presses and holds the secret role card. */
+      * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+      input, textarea { -webkit-user-select: text; user-select: text; }
+    </style>
+  </head>
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+    <script>
+      // A long press on a phone normally opens the browser's menu; block it so
+      // "hold to reveal" works smoothly.
+      document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    </script>
+  </body>
+</html>

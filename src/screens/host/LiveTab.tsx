@@ -226,7 +226,7 @@ const styles = StyleSheet.create({
   inline: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   playerCard: {
     flexGrow: 1,
-    flexBasis: 180,
+    flexBasis: 140, // two cards per row even on a phone
     maxWidth: 280,
     gap: 8,
     padding: 12,

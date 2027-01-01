@@ -51,6 +51,34 @@ On a real phone, demo mode only works on that one phone. For real games across p
 6. **Day**: the host announces what happened and taps the player who was knocked out, then **Mark out**. The team argues and votes out loud; the host taps the chosen player, then **Voted out**. Tapped the wrong one? Tap again and **Bring back**.
 7. The app checks for a winner after every change: **Village wins** when no Mafia is left, **Mafia wins** when Mafia are as many as everyone else.
 
+## Use it as a web app on phones
+
+The app is built to run in a phone's browser, so nobody needs to install anything:
+
+- Host a web build (see **Deploy to Vercel** below) and share the link with the team.
+- Everyone opens the link on their phone. Optional: browser menu -> **Add to Home screen**, and it opens full screen with the Mafia Night icon like a real app.
+- Long-pressing the role card won't pop up the browser's copy menu.
+
+To try the web version on your laptop: `npx expo start --web`.
+
+## Deploy to Vercel
+
+`vercel.json` already has the settings:
+
+| Setting | Value |
+| --- | --- |
+| Build command | `npx expo export -p web` |
+| Output directory | `dist` |
+| Install command | default (`npm install`) |
+| Rewrites | every address -> `/index.html` (so `/host/KQ7M` works on refresh) |
+
+Before the first deploy, add these **Environment Variables** in Vercel (Project -> Settings -> Environment Variables). They are read at build time:
+
+- `EXPO_PUBLIC_SUPABASE_URL`
+- `EXPO_PUBLIC_SUPABASE_ANON_KEY` (the publishable key)
+
+Without them the build still works but runs in local demo mode. After changing them, redeploy.
+
 ## Project structure
 
 ```
@@ -81,7 +109,9 @@ src/
     components.tsx        Screen, Title, Card, CartoonButton, Stepper, Toggle, PhaseBanner...
     RoleArt.tsx           the cartoon characters, moon, sun and "poof" cloud (SVG)
     RoleCard.tsx          the hold-to-reveal flip card
+public/                   index.html (phone settings), manifest.json and icons for "Add to Home screen"
 supabase/schema.sql       tables, security rules and server functions
+vercel.json               build settings for Vercel
 scripts/check-rules.ts    quick tests for rules.ts
 ```
 
@@ -110,4 +140,3 @@ If you change a rule in `src/game/rules.ts`, change the matching SQL function to
 - In-app voting as an option (the Voting row already shows where it goes).
 - Optional in-app night actions for Mafia, Doctor and Police.
 - QR code on the host lobby, phone vibration, more animations.
-- Publish the web build (Vercel or Netlify) and share the link with the team.

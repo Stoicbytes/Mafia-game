@@ -8,7 +8,9 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#1B1F3B",
-    "ios": { "supportsTablet": true },
+    "ios": {
+      "supportsTablet": true
+    },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#1B1F3B",
@@ -17,7 +19,18 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       }
     },
-    "web": { "favicon": "./assets/favicon.png", "bundler": "metro", "output": "single" },
-    "plugins": ["expo-router", "expo-font"]
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single",
+      "name": "Mafia Night",
+      "shortName": "Mafia",
+      "themeColor": "#1B1F3B",
+      "backgroundColor": "#1B1F3B"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font"
+    ]
   }
 }
