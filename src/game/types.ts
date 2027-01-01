@@ -11,8 +11,13 @@ export type Role = 'mafia' | 'doctor' | 'police' | 'villager';
 /** Which team a role belongs to (used for the win check). */
 export type Team = 'mafia' | 'village';
 
-/** lobby = waiting for players, playing = game running, ended = someone won. */
-export type RoomStatus = 'lobby' | 'playing' | 'ended';
+/**
+ * lobby   = waiting for players
+ * dealt   = roles handed out; the host can still reshuffle before starting
+ * playing = game running
+ * ended   = someone won (or the host stopped it)
+ */
+export type RoomStatus = 'lobby' | 'dealt' | 'playing' | 'ended';
 
 /** The host switches between these two while the game is playing. */
 export type Phase = 'night' | 'day';
@@ -86,6 +91,8 @@ export interface RoomState {
   winner: Team | null;
   /** ISO time when the optional timer runs out, or null when no timer is running. */
   timerEndsAt: string | null;
+  /** Goes up by 1 on every deal/reshuffle, so phones know to reload their role card. */
+  dealCount: number;
   players: Player[];
   events: GameEvent[];
   /** True when the phone looking at this room is the host's phone. */

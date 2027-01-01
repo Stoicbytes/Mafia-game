@@ -48,6 +48,7 @@ interface RoomJson {
   settings: GameSettings;
   winner: RoomState['winner'];
   timer_ends_at: string | null;
+  deal_count: number;
   you_are_host: boolean;
   you_player_id: string | null;
   players: { id: string; name: string; is_alive: boolean; out_round: number | null; out_phase: 'night' | 'day' | null; revealed_role: Role | null }[];
@@ -65,6 +66,7 @@ function toRoomState(r: RoomJson): RoomState {
     settings: { ...DEFAULT_SETTINGS, ...r.settings },
     winner: r.winner,
     timerEndsAt: r.timer_ends_at,
+    dealCount: r.deal_count ?? 0,
     youAreHost: r.you_are_host,
     youPlayerId: r.you_player_id,
     players: r.players.map(
@@ -105,6 +107,8 @@ export const supabaseBackend: GameBackend = {
   joinRoom: (code, name) => rpc<string>('join_room', { p_code: code, p_name: name }),
   removePlayer: (code, playerId) => write(code, 'remove_player', { p_player: playerId }),
   updateSettings: (code, settings) => write(code, 'update_settings', { p_settings: settings }),
+  dealRoles: (code) => write(code, 'deal_roles'),
+  setRole: (code, playerId, role) => write(code, 'set_role', { p_player: playerId, p_role: role }),
   startGame: (code) => write(code, 'start_game'),
   setPhase: (code, phase) => write(code, 'set_phase', { p_phase: phase }),
   setAlive: (code, playerId, alive) => write(code, 'set_alive', { p_player: playerId, p_alive: alive }),

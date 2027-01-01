@@ -14,7 +14,7 @@
  */
 import type { GameBackend } from './GameBackend';
 import type { GameEvent, GameSettings, MyRole, Phase, Player, Role, RoomState } from '../types';
-import { checkWinner, dealRoles, makeRoomCode } from '../rules';
+import { checkWinner, dealRoles, dealtRolesProblem, makeRoomCode } from '../rules';
 import { deviceStorage, randomId } from '../identity';
 
 /** What we save for each room: the public state plus the secret roles. */
@@ -96,6 +96,7 @@ function toPublic(room: StoredRoom, viewerId: string): RoomState {
   const revealAll = room.status === 'ended';
   return {
     ...pub,
+    dealCount: room.dealCount ?? 0,
     youAreHost: room.hostId === viewerId,
     youPlayerId: null, // demo mode remembers the player id per tab (see identity.ts)
     players: room.players.map((p) => ({
@@ -104,6 +105,14 @@ function toPublic(room: StoredRoom, viewerId: string): RoomState {
         revealAll || (!p.isAlive && room.settings.revealRoleOnOut) ? (roles[p.id] ?? null) : null,
     })),
   };
+}
+
+/** If roles were dealt but the game hasn't started, go back to the lobby. */
+function undoDeal(room: StoredRoom) {
+  if (room.status === 'dealt') {
+    room.status = 'lobby';
+    room.roles = {};
+  }
 }
 
 const DEMO_NAMES = ['Arun', 'Priya', 'Karthik', 'Meena', 'Vijay', 'Sara', 'Ravi', 'Divya', 'Kavin', 'Nila', 'Surya', 'Anu'];
@@ -133,6 +142,7 @@ export const localBackend: GameBackend = {
       settings,
       winner: null,
       timerEndsAt: null,
+      dealCount: 0,
       players: [],
       events: [],
       roles: {},
@@ -144,6 +154,7 @@ export const localBackend: GameBackend = {
   async joinRoom(code, name) {
     const id = randomId('p_');
     update(code, (room) => {
+      if (room.status === 'dealt') throw new Error('The host has already dealt the roles. Ask them to go back to the lobby.');
       if (room.status !== 'lobby') throw new Error('This game has already started.');
       const clean = name.trim().slice(0, 20);
       if (room.players.some((p) => p.name.toLowerCase() === clean.toLowerCase())) {
@@ -171,18 +182,45 @@ export const localBackend: GameBackend = {
   async removePlayer(code, playerId) {
     update(code, (room) => {
       room.players = room.players.filter((p) => p.id !== playerId);
+      undoDeal(room); // the dealt roles no longer fit the players
     });
   },
 
   async updateSettings(code, settings) {
     update(code, (room) => {
       room.settings = settings;
+      undoDeal(room); // new role numbers: throw the old deal away
+    });
+  },
+
+  async dealRoles(code) {
+    update(code, (room) => {
+      if (room.status !== 'lobby' && room.status !== 'dealt') throw new Error('The game has already started');
+      room.roles = dealRoles(room.players.map((p) => p.id), room.settings);
+      room.status = 'dealt';
+      room.dealCount = (room.dealCount ?? 0) + 1;
+    });
+  },
+
+  async setRole(code, playerId, role) {
+    update(code, (room) => {
+      if (room.status !== 'dealt') throw new Error('Deal the roles first, then change them before the game starts');
+      room.roles[playerId] = role;
+      room.dealCount = (room.dealCount ?? 0) + 1; // phones reload their card
     });
   },
 
   async startGame(code) {
     update(code, (room) => {
-      room.roles = dealRoles(room.players.map((p) => p.id), room.settings);
+      if (room.status === 'lobby') {
+        // Host skipped "Deal roles": deal now.
+        room.roles = dealRoles(room.players.map((p) => p.id), room.settings);
+        room.dealCount = (room.dealCount ?? 0) + 1;
+      } else if (room.status !== 'dealt') {
+        throw new Error('The game has already started');
+      }
+      const problem = dealtRolesProblem(room.players.map((p) => room.roles[p.id]));
+      if (problem) throw new Error(problem);
       room.status = 'playing';
       room.winner = null;
       room.round = 1;

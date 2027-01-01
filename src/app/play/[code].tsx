@@ -62,6 +62,20 @@ export default function PlayerScreen() {
 
       {room.status === 'lobby' && <Lobby room={room} />}
 
+      {room.status === 'dealt' && (
+        <>
+          <Card color={colors.blue} style={{ gap: 4 }}>
+            <Title size={24}>Your card is ready!</Title>
+            <Body size={14}>
+              Peek at it secretly. The host may reshuffle or change roles before the game starts; your card updates by itself.
+            </Body>
+          </Card>
+          {/* key = dealCount: a reshuffle gives a fresh, face-down card */}
+          <RoleCard key={room.dealCount} myRole={myRole} />
+          <Chip center label={`Card version ${room.dealCount}`} />
+        </>
+      )}
+
       {room.status === 'playing' && (
         <>
           <PhaseBanner phase={room.phase} round={room.round} right={room.settings.timersOn ? <TimerText seconds={secondsLeft} color={isDay ? colors.ink : colors.yellow} /> : undefined} />

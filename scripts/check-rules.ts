@@ -3,7 +3,7 @@
  * (Node 22+ can run TypeScript directly with --experimental-strip-types.)
  */
 import assert from 'node:assert/strict';
-import { checkWinner, dealRoles, makeRoomCode, roleSummary, setupProblems } from '../src/game/rules.ts';
+import { checkWinner, dealRoles, dealtRolesProblem, makeRoomCode, roleSummary, setupProblems } from '../src/game/rules.ts';
 import { DEFAULT_SETTINGS } from '../src/game/types.ts';
 
 const s = { ...DEFAULT_SETTINGS, playersToday: 9, mafiaCount: 2 };
@@ -31,5 +31,10 @@ assert.ok(setupProblems({ ...s, playersToday: 3 }, 3).length > 0);
 assert.equal(checkWinner([{ role: 'villager' }, { role: 'doctor' }]), 'village');
 assert.equal(checkWinner([{ role: 'mafia' }, { role: 'villager' }]), 'mafia');
 assert.equal(checkWinner([{ role: 'mafia' }, { role: 'villager' }, { role: 'police' }]), null);
+
+// After the host changes roles by hand.
+assert.equal(dealtRolesProblem(['mafia', 'villager', 'doctor', 'police']), null);
+assert.match(dealtRolesProblem(['villager', 'villager', 'doctor', 'police']) ?? '', /at least 1 Mafia/);
+assert.match(dealtRolesProblem(['mafia', 'mafia', 'villager', 'police']) ?? '', /Too many Mafia/);
 
 console.log('All rule checks passed ✔');

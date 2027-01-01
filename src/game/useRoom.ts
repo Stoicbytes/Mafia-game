@@ -30,7 +30,8 @@ export function useRoom(code: string | undefined) {
 /** The role of one player. Reloads when the game (re)starts. */
 export function useMyRole(code: string | undefined, playerId: string | null, room: RoomState | null) {
   const [myRole, setMyRole] = useState<MyRole | null>(null);
-  const startedKey = room ? `${room.status}-${room.events[0]?.id ?? ''}` : '';
+  // Reload when the status changes or the host deals/reshuffles again.
+  const startedKey = room ? `${room.status}-${room.dealCount}` : '';
 
   useEffect(() => {
     if (!code || !playerId || !room || room.status === 'lobby') {
@@ -47,7 +48,7 @@ export function useMyRole(code: string | undefined, playerId: string | null, roo
 /** Host only: every role. Reloads when the game (re)starts. */
 export function useAllRoles(code: string | undefined, room: RoomState | null) {
   const [roles, setRoles] = useState<Record<string, Role>>({});
-  const startedKey = room ? `${room.status}-${room.events[0]?.id ?? ''}` : '';
+  const startedKey = room ? `${room.status}-${room.dealCount}` : '';
 
   useEffect(() => {
     if (!code || !room || room.status === 'lobby') {

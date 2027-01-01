@@ -22,7 +22,8 @@ export default function HostDashboard() {
   if (!room) return <Message text="That room doesn't exist, or this isn't the host's phone." />;
   if (!room.youAreHost) return <Message text="Only the host's phone can open this dashboard." />;
 
-  const tab = room.status === 'lobby' ? 'setup' : 'live';
+  // Setup tab until the game starts (lobby, or roles dealt and maybe reshuffled).
+  const tab = room.status === 'lobby' || room.status === 'dealt' ? 'setup' : 'live';
 
   return (
     <Screen bg={room.status !== 'lobby' && room.phase === 'day' ? '#3B2F5C' : colors.night}>

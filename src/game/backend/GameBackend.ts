@@ -28,7 +28,12 @@ export interface GameBackend {
   updateSettings(code: string, settings: GameSettings): Promise<void>;
 
   // ---------- Game (host only) ----------
-  /** Deals roles and starts Night 1. */
+  /** Deals roles, or reshuffles them. Allowed until the game starts; call it as often as you like. */
+  dealRoles(code: string): Promise<void>;
+  /** Host picks one player's role by hand (only after dealing, before the game starts). */
+  setRole(code: string, playerId: string, role: Role): Promise<void>;
+  /** Starts Night 1 with the dealt roles (deals first if the host skipped that).
+   *  Refuses if the roles no longer make sense (no Mafia, or too many). */
   startGame(code: string): Promise<void>;
   /** Switch to night or day. Starting a night moves to the next round. */
   setPhase(code: string, phase: Phase): Promise<void>;

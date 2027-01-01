@@ -45,11 +45,12 @@ On a real phone, demo mode only works on that one phone. For real games across p
 
 1. Host: **Create room**. A 4-letter code appears (no O/0 or I/1 look-alikes).
 2. Players: scan the **QR code** on the host's screen with the phone camera (the code is filled in for them), or tap **Join room** and type the code. Then type their name.
-3. Host sets **Players today**, the Mafia count, Doctor and Police on/off, and optional timers (off by default), then taps **Start game**. The app blocks Start if the numbers don't work.
-4. Each player **holds** their card to see their role, and lets go to hide it.
-5. **Night**: the host reads the "Say next" lines (Mafia, Doctor, Police wake up and point). Then **Start day**.
-6. **Day**: the host announces what happened and taps the player who was knocked out, then **Mark out**. The team argues and votes out loud; the host taps the chosen player, then **Voted out**. Tapped the wrong one? Tap again and **Bring back**.
-7. The app checks for a winner after every change: **Village wins** when no Mafia is left, **Mafia wins** when Mafia are as many as everyone else.
+3. Host sets **Players today**, the Mafia count, Doctor and Police on/off, and optional timers (off by default), then taps **Deal roles**. The app blocks this if the numbers don't work.
+4. Roles are dealt: each player sees their own card, the host sees everyone's. Before starting, the host can tap **Reshuffle** as many times as they like, or tap a player and **pick their role** by hand. Then **Start night 1** (it refuses if there's no Mafia, or too many).
+5. Each player **holds** their card to see their role, and lets go to hide it.
+6. **Night**: the host reads the "Say next" lines (Mafia, Doctor, Police wake up and point). Then **Start day**.
+7. **Day**: the host announces what happened and taps the player who was knocked out, then **Mark out**. The team argues and votes out loud; the host taps the chosen player, then **Voted out**. Tapped the wrong one? Tap again and **Bring back**.
+8. The app checks for a winner after every change: **Village wins** when no Mafia is left, **Mafia wins** when Mafia are as many as everyone else.
 
 ## Use it as a web app on phones
 
@@ -114,7 +115,7 @@ src/
     QrCode.tsx            draws the join QR code (uses the "qrcode" library)
 public/                   index.html (phone settings), manifest.json and icons for "Add to Home screen"
 supabase/schema.sql       tables, locks and server functions (fresh install)
-supabase/migrations/      001 = first version, 002 = switch to no sign-in
+supabase/migrations/      001 = first version, 002 = no sign-in, 003 = deal/reshuffle/set role
 vercel.json               build settings for Vercel
 scripts/check-rules.ts    quick tests for rules.ts
 ```
@@ -140,6 +141,7 @@ No sign-in is needed: players just scan the QR code (or type the code) and their
 ### How the roles stay secret
 
 - Roles live in their own `roles` table, never in `players`.
+- Roles are dealt with `deal_roles` (again for a reshuffle), and the host can change one with `set_role`, only before the game starts.
 - `my_role` returns only **your own** role (plus your fellow Mafia's names if you are Mafia); `host_roles` returns all roles, but only to the host's secret.
 - `get_room` shows a role only for players who are out (if the host allows it) or when the game is over.
 - Roles are shuffled and dealt **on the server** inside `start_game`.

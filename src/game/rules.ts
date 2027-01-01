@@ -99,6 +99,17 @@ export function dealRoles(playerIds: string[], s: GameSettings): Record<string, 
   return result;
 }
 
+/**
+ * Check before Start: after the host changes roles by hand, does the game still make sense?
+ * Returns a problem message, or null when it's fine.
+ */
+export function dealtRolesProblem(roles: Role[]): string | null {
+  const mafia = roles.filter((r) => r === 'mafia').length;
+  if (mafia < 1) return 'There must be at least 1 Mafia. Change a role or reshuffle.';
+  if (mafia >= roles.length - mafia) return 'Too many Mafia: they would win straight away. Change a role or reshuffle.';
+  return null;
+}
+
 export function teamOf(role: Role): Team {
   return role === 'mafia' ? 'mafia' : 'village';
 }

@@ -1,15 +1,24 @@
 /**
  * Host dashboard, Setup tab: room code, the lobby list, and every rule.
  * Each change is saved straight away with backend.updateSettings().
+ *
+ * Starting a game is two steps:
+ *   1. Deal roles   -> everyone gets a card (host sees them all here)
+ *   2. Start night 1
+ * Between the two, the host can Reshuffle as often as they like.
  */
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { backend } from '../../game/backend';
 import { roleSummary, setupProblems, suggestedMafia } from '../../game/rules';
-import type { GameSettings, RoomState } from '../../game/types';
+import type { GameSettings, Role, RoomState } from '../../game/types';
+import { useAllRoles } from '../../game/useRoom';
 import { Avatar, Body, CartoonButton, Card, Chip, ErrorText, SettingRow, Stepper, Title, Toggle } from '../../ui/components';
-import { colors } from '../../ui/theme';
+import { colors, ROLE_INFO } from '../../ui/theme';
+import { RoleArt } from '../../ui/RoleArt';
 import { QrCode, joinUrl } from '../../ui/QrCode';
+
+const ALL_ROLES: Role[] = ['mafia', 'doctor', 'police', 'villager'];
 
 export function SetupTab({ room }: { room: RoomState }) {
   const [error, setError] = useState<string | null>(null);
@@ -17,6 +26,9 @@ export function SetupTab({ room }: { room: RoomState }) {
   const joined = room.players.length;
   const problems = setupProblems(s, joined);
   const url = joinUrl(room.code); // what the QR code opens
+  const dealt = room.status === 'dealt';
+  const roles = useAllRoles(room.code, room); // filled in once roles are dealt
+  const [picking, setPicking] = useState<string | null>(null); // player whose role the host is changing
 
   // Helper: run a backend call and show any error on screen.
   const run = (fn: () => Promise<unknown>) => fn().then(() => setError(null)).catch((e: Error) => setError(e.message));
@@ -24,6 +36,56 @@ export function SetupTab({ room }: { room: RoomState }) {
 
   return (
     <View style={{ gap: 16 }}>
+      {/* ---------- Roles dealt: check, reshuffle or start ---------- */}
+      {dealt && (
+        <Card color={colors.panelLight} style={{ gap: 12, borderColor: colors.yellow }}>
+          <Title size={24} color={colors.yellow}>Roles dealt!</Title>
+          <Body size={14} color={colors.muted}>
+            Only you see this list. Players already see their own card. Reshuffle as many times as you like.
+          </Body>
+          <Body size={14} color={colors.muted}>Tap a player to give them a role yourself.</Body>
+          <View style={styles.dealGrid}>
+            {room.players.map((p) => {
+              const role = roles[p.id];
+              const open = picking === p.id;
+              return (
+                <View key={p.id} style={[styles.dealRow, open && { borderColor: colors.yellow }]}>
+                  <Pressable onPress={() => setPicking(open ? null : p.id)} style={styles.dealRowTop} accessibilityLabel={`Change ${p.name}'s role`}>
+                    {role ? <RoleArt role={role} size={34} /> : <Avatar name={p.name} />}
+                    <Body style={{ flex: 1 }} numberOfLines={1}>{p.name}</Body>
+                    {role && <Chip label={ROLE_INFO[role].name} color={ROLE_INFO[role].color} textColor={colors.ink} />}
+                  </Pressable>
+                  {open && (
+                    <View style={styles.rolePicker}>
+                      {ALL_ROLES.map((r) => (
+                        <Pressable
+                          key={r}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Make ${p.name} ${ROLE_INFO[r].name}`}
+                          onPress={() => {
+                            setPicking(null);
+                            run(() => backend.setRole(room.code, p.id, r));
+                          }}
+                          style={[styles.roleOption, { backgroundColor: ROLE_INFO[r].color }, r === role && styles.roleOptionOn]}
+                        >
+                          <Body size={13} color={colors.ink}>{ROLE_INFO[r].name}</Body>
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+          <ErrorText message={error} />
+          <View style={styles.dealButtons}>
+            <CartoonButton label="Reshuffle" kind="plain" onPress={() => run(() => backend.dealRoles(room.code))} style={{ flexGrow: 1 }} />
+            <CartoonButton label="Start night 1" kind="night" onPress={() => run(() => backend.startGame(room.code))} style={{ flexGrow: 1 }} />
+          </View>
+          <CartoonButton small kind="plain" label="Undo deal (back to lobby)" onPress={() => run(() => backend.backToLobby(room.code))} />
+        </Card>
+      )}
+
       <View style={styles.columns}>
         {/* ---------- Room code + lobby ---------- */}
         <Card style={[styles.col, { gap: 12 }]}>
@@ -112,8 +174,14 @@ export function SetupTab({ room }: { room: RoomState }) {
         {problems.map((p) => (
           <Body key={p} color={colors.red} size={14}>• {p}</Body>
         ))}
-        <ErrorText message={error} />
-        <CartoonButton label="Start game" disabled={problems.length > 0} onPress={() => run(() => backend.startGame(room.code))} />
+        {dealt ? (
+          <Body size={14} color={colors.muted}>Changing a rule or removing a player throws the deal away, so you can deal again.</Body>
+        ) : (
+          <>
+            <ErrorText message={error} />
+            <CartoonButton label="Deal roles" disabled={problems.length > 0} onPress={() => run(() => backend.dealRoles(room.code))} />
+          </>
+        )}
       </Card>
     </View>
   );
@@ -128,4 +196,11 @@ const styles = StyleSheet.create({
   lobbyRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   remove: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dealGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  dealRow: { flexGrow: 1, flexBasis: 200, gap: 8, backgroundColor: colors.panel, borderRadius: 16, borderWidth: 2, borderColor: colors.ink, padding: 8 },
+  dealRowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rolePicker: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  roleOption: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, borderWidth: 2, borderColor: colors.ink, minHeight: 40, justifyContent: 'center' },
+  roleOptionOn: { borderWidth: 4 },
+  dealButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
 });
